@@ -23,13 +23,15 @@ from . import sample as jkm_sample
 from . import tools as jkm_tools
 from .itersheets import itersheets as jkm_spreadsheet
 from . import ocr as jkm_ocr
-from . import ai as jkm_ai
+from . import aibase
+from . import gemini
 from . import log as jkm_log
 from . import meta as jkm_meta
 from . import samplemetadata as jkm_samplemetadata
 from . import errors as jkm_errors
 from . import barcodes as jkm_barcodes
-from . import security 
+from . import security
+from . import downloader
 #from . import external as jkm_ext
 from .mytyping import * # For typing
 
@@ -172,24 +174,27 @@ def task_AI_label_data_extraction(conf:type_conf, sample:type_sample) -> type_ai
         ai_auth_type = conf.get("task","ai", "auth_type") 
         assert ai_auth_type in _AI_AUTH_TYPES
         if ai_auth_type == 'APIKEY':
-            myai = jkm_ai.apikey_geminiAI(conf.APIKEY)
+            myai = gemini.apikey_geminiAI(conf.APIKEY)
         elif ai_auth_type == 'CLOUD_OAUTH':
             project_id = security.get("JKM_GOOGLE_PROJECT_ID")
             location = security.get("JKM_GOOGLE_LOCATION")
-            myai = jkm_ai.cloud_oauth_geminiAI(project_id, location)
+            myai = gemini.cloud_oauth_geminiAI(project_id, location)
         elif ai_auth_type == 'LOCAL_OAUTH':
-            myai = jkm_ai.local_oauth_geminiAI()
+            myai = gemini.local_oauth_geminiAI()
         else:
             myai = None # Should never happen as ai_auth_type is verified to havce a valid value at this point
         if myai: #
-            myai.model = conf.getstr("task",'ai','model')
+            myai.modelname = conf.getstr("task",'ai','model')
             myai.prompt = conf.getstr("task",'ai','prompt')
             imageurls = [x.url for x in sample.imagelist if x.has_labels]
             image_max_dim = conf.geti("task","ai", "max_image_dim", default=0)
             timeout = conf.geti("task","ai", "request_timeout", default=None) # milliseconds
             force_download = conf.geti("task","ai", "force_download", default=False) 
-            airesult = myai.labeldata_from_images(imageurls,  image_max_dim = image_max_dim, timeout=timeout, force_download = force_download)
-            myai.close()
+            airesult = myai.labeldata_from_images(imageurls,  
+                                                  image_max_dim = image_max_dim,
+                                                  timeout=timeout, 
+                                                  force_download = force_download
+                                                  )
         # airesult can contain almost anything, possibly including non-valid UTF8. Should sanitize better.
         log.debug(f"{sample.name}:AI call for data extraction returned {str(airesult)}")
         outfn = conf.get("task","ai","properties_filename")
@@ -200,6 +205,8 @@ def task_AI_label_data_extraction(conf:type_conf, sample:type_sample) -> type_ai
     except (IOError,  jkm_errors.AIError, jkm_errors.AIWarning) as msg:
         log.warning(f"{sample.name} - AI issue: '{msg}'.")
         airesult = None
+    finally: 
+        if myai: myai.close()  # Make sure the AI session is terminated            
     sample.results.labeltext_ai1 = airesult
     return airesult
     
@@ -286,6 +293,9 @@ class jkm_post():
         self.urlqueue = queue.Queue() # a FIFO queue of urls that are (hopefully) usable for building Sample objects
         self.threadpool = None # A worker thread pool ... set in main() !
         self.spreadsheet = None # a Spreadsheet obsect
+        # Set downloader class to user agent
+        ua = security.get("JKM_USER_AGENT")
+        if ua: downloader.useragent = ua
     # ----------------- Verify setup --------------------------------
     def verify_conf(self:Self, conf:type_conf)-> None:
         try: # Configuration verification
@@ -307,14 +317,6 @@ class jkm_post():
     # ----------------- Initialize state  -----------------------------
     def init_logging(self:Self,logging_level_file:int, logging_level_stream:int) -> logging.Logger:
         log = jkm_log.setup_logging(jkm_meta.name, logging_level_file, logging_level_stream, ext = self.ext)
-        jkm_configfile.log = log    
-        jkm_tools.log = log
-        jkm_ocr.log = log 
-        jkm_sample.log = log
-        jkm_samplemetadata.log = log
-        jkm_ai.log = log
-        jkm_barcodes.log = log
-        jkm_spreadsheet.log = log
         return log
         
     def init_spreadsheet(self:Self,conf:type_conf) -> type_spreadsheet|None:
@@ -353,7 +355,7 @@ class jkm_post():
         log.debug(f"AI authentication method: {auth_type}")
         if auth_type == 'APIKEY':
             log.debug(f"Trying to find API key")
-            conf.APIKEY = jkm_ai.load_apikey(validate_min_len=20)
+            conf.APIKEY = aibase.load_apikey("JKM_GOOGLE_APIKEY", validate_min_len=20)
         elif auth_type == "CLOUD_OAUTH":
             if not security.get("JKM_GOOGLE_PROJECT_ID"):
                 raise jkm_errors.ConfigError(f"Missing Google project ID in configuration.")
@@ -566,8 +568,8 @@ class jkm_post():
             self.verify_conf(conf) # Check that config has basic data needed to run
             datafile_patterns = conf.getlist("data", "sample_pattern")
             # Set some behaviour-controlling variables
-            jkm_ai.TESTING_BYPASS_AI_CALL = conf.getb("internal","bypass_AI", default = False)
-            if jkm_ai.TESTING_BYPASS_AI_CALL:
+            gemini.geminiAI.TESTING_BYPASS_AI_CALL = conf.getb("internal","bypass_AI", default = False)
+            if gemini.geminiAI.TESTING_BYPASS_AI_CALL:
                 log.warning("*******AI BYPASS TESTING MODE IS ON*******")
             N_WORKER_THREADS = conf.geti("internal","n_threads", default = 17)
             if conf.getb("task", "labeldata_to_CSV", default = False):

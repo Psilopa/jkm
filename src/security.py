@@ -1,10 +1,10 @@
 # Security-related stuff
 import keyring, os
 from dotenv import load_dotenv
-
+from .meta import name as progname
 from .mytyping import *
 import logging
-log = logging.getLogger("jkm")
+log = logging.getLogger(progname)
 
 PROGNAME = "jkm-post"
 
@@ -50,14 +50,14 @@ def get(name:str, prompt:str|None=None) -> None|str:
     if pw is not None:
         return pw # Found a value in .env file or a system ENV variable.
     else:
-        log.debug(f"Secret {name} not in an .env file or an OS environmental variable.")
+        log.warning(f"Secret {name} not in an .env file or an OS environmental variable.")
     if prompt: # as a last ask user for secret value
        return _get_secret_from_user(prompt)
     # If nothing worked, return a failure marker
-    log.warning(f"Secret {name} not in any source.")
+    log.critical(f"Secret {name} not in any source.")
     return None
 
-def verify_appsecret(value:str, minlen:int=20) -> bool:
+def verify_appsecret(value:str|None, minlen:int=20) -> bool:
     "Check if this return value looks like a valid appsecret token"
     if not value: return False # Should not be empty
     if not isinstance(value, str): return False # Must be a string
