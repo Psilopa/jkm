@@ -190,8 +190,11 @@ def task_AI_label_data_extraction(conf:type_conf, sample:type_sample) -> type_ai
             image_max_dim = conf.geti("task","ai", "max_image_dim", default=0)
             timeout = conf.geti("task","ai", "request_timeout", default=None) # milliseconds
             force_download = conf.geti("task","ai", "force_download", default=False) 
-            airesult = myai.labeldata_from_images(imageurls,  image_max_dim = image_max_dim, timeout=timeout, force_download = force_download)
-            myai.close()
+            airesult = myai.labeldata_from_images(imageurls,  
+                                                  image_max_dim = image_max_dim,
+                                                  timeout=timeout, 
+                                                  force_download = force_download
+                                                  )
         # airesult can contain almost anything, possibly including non-valid UTF8. Should sanitize better.
         log.debug(f"{sample.name}:AI call for data extraction returned {str(airesult)}")
         outfn = conf.get("task","ai","properties_filename")
@@ -202,6 +205,8 @@ def task_AI_label_data_extraction(conf:type_conf, sample:type_sample) -> type_ai
     except (IOError,  jkm_errors.AIError, jkm_errors.AIWarning) as msg:
         log.warning(f"{sample.name} - AI issue: '{msg}'.")
         airesult = None
+    finally: 
+        if myai: myai.close()  # Make sure the AI session is terminated            
     sample.results.labeltext_ai1 = airesult
     return airesult
     
